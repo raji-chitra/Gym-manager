@@ -1,159 +1,169 @@
-const express = require('express');
-const jwt = require('jsonwebtoken');
-const bcrypt = require('bcrypt');   // FIXED SPELLING
-const mongoose = require('mongoose');
-const cors = require('cors');
+const express = require("express");
+const jwt = require("jsonwebtoken");
+const bcrypt = require("bcrypt");
+const mongoose = require("mongoose");
+const cors = require("cors");
 
-const app = express();   // FIXED: define app
-app.use(express.json()); // FIXED: needed for JSON body
+const app = express();
+app.use(express.json());
 app.use(cors());
-
-// FIXED MONGODB CONNECTION
-mongoose.connect('mongodb+srv://rajalakshmim23it_db_user:fullstack@cluster0.mo6pmhv.mongodb.net/')
-
+mongoose
+  .connect(
+    "mongodb+srv://rajalakshmim23it_db_user:fullstack@cluster0.mo6pmhv.mongodb.net/"
+  )
+  .then(() => console.log("MongoDB Connected"))
+  .catch((err) => console.log("MongoDB Error:", err));
 
 const UserSchema = new mongoose.Schema({
-    username:{
-        type:String,
-        required:true,
-        unique:true
-    },
-    password:{
-        type:String,
-        required:true
-    }
+  username: { type: String, required: true, unique: true },
+  password: { type: String, required: true },
 });
 
-const User = mongoose.model('User',UserSchema);
+const User = mongoose.model("JwtUser", UserSchema);
 
-const foodSchema = new mongoose.Schema({
-    name:{
-        type:String,
-        required:true
-    },
-    daysSinceIAte:{
-        type:Number,
-        required:true
-    },
-    user:{
-        type:mongoose.Schema.Types.ObjectId,
-        ref:'User',
-    }
+
+const MemberSchema = new mongoose.Schema({
+  name: { type: String, required: true },
+  age: { type: Number, required: true },
+  membershipType: { type: String, required: true },
+  startDate: { type: Date, required: true },
+  endDate: { type: Date, required: true },
+  user: { type: mongoose.Schema.Types.ObjectId, ref: "JwtUser" },
 });
 
-const Food = mongoose.model('Food', foodSchema);
+const Member = mongoose.model("Member", MemberSchema);
+
 
 const verifyToken = (req, res, next) => {
-    let token = req.headers['authorization'];   // FIXED: changed const → let
+  let token = req.headers["authorization"];
 
-    if (!token) {
-        return res.status(401).json({ message: 'No token provided' });
-    }
+  if (!token) return res.status(401).json({ message: "No token provided" });
 
-    token = token.replace('Bearer ', '');
+  token = token.replace("Bearer ", "");
 
-    jwt.verify(token, 'jwt_secret', (err, decoded) => {
-        if (err) {
-            return res.status(401).json({ message: 'Invalid token' });
-        }
-        req.userId = decoded.userId;
-        next();
-    });
+  jwt.verify(token, "jwt_secret", (err, decoded) => {
+    if (err) return res.status(401).json({ message: "Invalid token" });
+
+    req.userId = decoded.userId;
+    next();
+  });
 };
 
-// REGISTER
-app.post('/api/register', async (req, res) => {
+
+app.post("/api/register", async (req, res) => {
+  try {
     const { username, password } = req.body;
+
+    const exists = await User.findOne({ username });
+    if (exists) {
+      return res.status(400).json({ message: "Username already exists" });
+    }
+
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    const user = new User({ username, password: hashedPassword });
-    await user.save();
+    const newUser = new User({
+      username,
+      password: hashedPassword,
+    });
 
-    res.status(201).send('User registered');
+    await newUser.save();
+
+    res.status(201).json({ message: "Admin registered successfully" });
+  } catch (err) {
+    res.status(500).json({ message: "Registration failed" });
+  }
 });
 
-// LOGIN
-app.post('/api/login', async (req, res) => {
-    try {
-        const { username, password } = req.body;
+app.post("/api/login", async (req, res) => {
+  try {
+    const { username, password } = req.body;
 
-        const user = await User.findOne({ username });
-        if (!user) {
-            return res.status(400).json({ message:'Invalid credentials' });
-        }
+    const user = await User.findOne({ username });
+    if (!user)
+      return res.status(400).json({ message: "Invalid username or password" });
 
-        const isMatch = await bcrypt.compare(password, user.password);
-        if (!isMatch) {
-            return res.status(400).json({ message:'Invalid credentials' });
-        }
+    const match = await bcrypt.compare(password, user.password);
+    if (!match)
+      return res.status(400).json({ message: "Invalid username or password" });
 
-        const token = jwt.sign(
-            { userId: user._id },
-            'jwt_secret',
-            { expiresIn: '1h' }
-        );
+    const token = jwt.sign({ userId: user._id }, "jwt_secret", {
+      expiresIn: "1h",
+    });
 
-        res.json({ token, userId:user._id });
+    res.json({ token, userId: user._id });
+  } catch (err) {
+    res.status(500).json({ message: "Login failed" });
+  }
+});
 
-    } catch(error) {
-        res.status(500).json({ message:'Internal server error' });
+
+app.post("/api/members", verifyToken, async (req, res) => {
+  try {
+    const { name, age, membershipType, startDate, endDate } = req.body;
+
+    const exists = await Member.findOne({
+      name,
+      user: req.userId,
+    });
+
+    if (exists) {
+      return res.status(400).json({ message: "Member already exists" });
     }
+
+    const newMember = new Member({
+      name,
+      age,
+      membershipType,
+      startDate,
+      endDate,
+      user: req.userId,
+    });
+
+    await newMember.save();
+    res.status(201).json({ message: "Member added successfully" });
+  } catch (err) {
+    res.status(500).json({ message: "Failed to add member" });
+  }
 });
 
-// ADD FOOD
-app.post('/api/food', verifyToken, async (req, res) => {
-    try {
-        const { name, daysSinceIAte } = req.body;
-        const food = new Food({ name, daysSinceIAte, user: req.userId });
 
-        await food.save();
-        res.status(201).send('Food item added');
-
-    } catch (error) {
-        res.status(500).send({ "Error adding food items": error });
-    }
+app.get("/api/members", verifyToken, async (req, res) => {
+  try {
+    const members = await Member.find({ user: req.userId });
+    res.json(members);
+  } catch (err) {
+    res.status(500).json({ message: "Error fetching members" });
+  }
 });
 
-// GET FOOD
-app.get('/api/food', verifyToken, async (req, res) => {
-    try {
-        const foodItems = await Food.find({ user: req.userId });
-        res.json(foodItems);
+app.put("/api/members/:id", verifyToken, async (req, res) => {
+  try {
+    const { name, age, membershipType, startDate, endDate } = req.body;
 
-    } catch (error) {
-        res.status(500).send({ "Error fetching food items": error });
-    }
+    await Member.findOneAndUpdate(
+      { _id: req.params.id, user: req.userId },
+      { name, age, membershipType, startDate, endDate }
+    );
+
+    res.json({ message: "Member updated successfully" });
+  } catch (err) {
+    res.status(500).json({ message: "Error updating member" });
+  }
 });
 
-// UPDATE FOOD
-app.put('/api/food/:id', verifyToken, async (req, res) => {   // FIXED: update → put
-    try {
-        const { name, daysSinceIAte } = req.body;
 
-        await Food.findOneAndUpdate(
-            { _id: req.params.id, user: req.userId },
-            { name, daysSinceIAte }
-        );
+app.delete("/api/members/:id", verifyToken, async (req, res) => {
+  try {
+    await Member.findOneAndDelete({
+      _id: req.params.id,
+      user: req.userId,
+    });
 
-        res.send('Food item updated');
-
-    } catch (error) {
-        res.status(500).send({ "Error updating food item": error });
-    }
+    res.json({ message: "Member deleted successfully" });
+  } catch (err) {
+    res.status(500).json({ message: "Error deleting member" });
+  }
 });
 
-// DELETE FOOD
-app.delete('/api/food/:id', verifyToken, async (req, res) => {
-    try {
-        await Food.findOneAndDelete({ _id: req.params.id, user: req.userId });
-        res.send('Food item deleted');
 
-    } catch (error) {
-        res.status(500).send({ "Error deleting food item": error });
-    }
-});
-
-// START SERVER
-app.listen(3000, () => {
-    console.log("Server running on port 3000");
-});
+app.listen(3000, () => console.log("Server running on port 3000"));
